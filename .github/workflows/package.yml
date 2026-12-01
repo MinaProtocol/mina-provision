@@ -152,16 +152,21 @@ jobs:
     # both registries serve the same bytes and the same provenance.
     #
     # Inert until the repository variable PUBLISH_DOCKERHUB is "true", so a
-    # release does not fail on a repository that has no Docker Hub token.
+    # release does not fail before the Docker Hub sign-in is set up.
     if: startsWith(github.ref, 'refs/tags/v') && vars.PUBLISH_DOCKERHUB == 'true'
     needs: [docker, version-match]
-    # The Docker Hub token lives in this environment, which only v* tags can
-    # deploy to; it is not a repository secret.
+    # The Docker Hub token is not stored in GitHub. The job proves its identity
+    # to Google Cloud with its GitHub OIDC token (Workload Identity Federation)
+    # and reads the token from Secret Manager at the time of use. Google trusts
+    # only this repository, in this environment, on a v* tag; and only v* tags
+    # can deploy to the environment. Docker Hub's own OIDC needs a paid Docker
+    # plan, see docs/releasing.md.
     environment: dockerhub-publish
     runs-on: ubuntu-latest
     permissions:
       contents: read
       packages: read
+      id-token: write  # the GitHub OIDC token that Google Cloud exchanges
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -172,11 +177,21 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - uses: docker/login-action@dbcb813823bdd20940b903addbd779551569679f # v4.6.0
+      - uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
-          registry: docker.io
-          username: ${{ secrets.DOCKERHUB_USERNAME }}
-          password: ${{ secrets.DOCKERHUB_TOKEN }}
+          workload_identity_provider: projects/1020762690228/locations/global/workloadIdentityPools/github-actions/providers/github-minaprotocol
+          service_account: mina-provision-dockerhub@o1labs-192920.iam.gserviceaccount.com
+
+      - name: Sign in to Docker Hub
+        # The token goes from Secret Manager straight into docker login's
+        # stdin: it is in no variable, argument or log line.
+        env:
+          DOCKERHUB_USERNAME: ${{ vars.DOCKERHUB_USERNAME }}
+        run: |
+          set -euo pipefail
+          gcloud secrets versions access latest \
+              --secret minaprotocolDockerhubPushToken --project o1labs-192920 \
+            | docker login docker.io --username "$DOCKERHUB_USERNAME" --password-stdin
 
       - name: Copy the image by digest
         # The owner name has capitals, which an image reference must not have.
@@ -185,3 +200,7 @@ jobs:
           TARGET: docker.io/${{ env.IMAGE_NAME }}
           VERSION: ${{ needs.docker.outputs.version }}
         run: .github/scripts/mirror-image.sh "${SOURCE,,}" "${TARGET,,}" "$VERSION" latest
+
+      - name: Sign out of Docker Hub
+        if: always()
+        run: docker logout docker.io || true

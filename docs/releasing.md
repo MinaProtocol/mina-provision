@@ -143,10 +143,22 @@ It runs after `version-match`, so an image whose version disagrees with the
 The job does nothing until it is set up (repository admin, once):
 
 1. On Docker Hub, create the repository `minaprotocol/mina-provision`
-   (public), and a Docker Hub access token with **Read & Write** access to
-   that repository only. An organization access token is the better choice:
-   it does not depend on one person's account.
-2. In GitHub, create the environment and give it the token:
+   (public).
+2. In Docker Home (app.docker.com), organization `minaprotocol`, Identity &
+   auth, OIDC connections, create a connection (an organization owner or
+   editor). It needs one ruleset:
+   - Subject claim: the subject of the `dockerhub-publish` environment.
+     This repository has an immutable OIDC subject, so it is
+     `repo:MinaProtocol@39103922/mina-provision@1354063536:environment:dockerhub-publish`
+     (check with `gh api repos/MinaProtocol/mina-provision/actions/oidc/customization/sub`).
+   - Resource: the repository `minaprotocol/mina-provision`, scope
+     **Image Push** only.
+
+   No token is stored anywhere: each run gets a Docker Hub credential that
+   expires within minutes. If the sign-in fails with `access denied`, the
+   connection's Failures tab shows the subject that GitHub sent.
+3. In GitHub, create the environment and give it the connection ID (not a
+   secret):
 
    ```bash
    R=MinaProtocol/mina-provision
@@ -155,8 +167,7 @@ The job does nothing until it is set up (repository admin, once):
      -F 'deployment_branch_policy[custom_branch_policies]=true'
    gh api -X POST repos/$R/environments/dockerhub-publish/deployment-branch-policies \
      -f name='v*' -f type=tag
-   gh secret set DOCKERHUB_USERNAME --env dockerhub-publish --repo $R   # the token's user or organization
-   gh secret set DOCKERHUB_TOKEN    --env dockerhub-publish --repo $R
+   gh variable set DOCKERHUB_OIDC_CONNECTIONID --env dockerhub-publish --repo $R --body <connection ID>
    gh variable set PUBLISH_DOCKERHUB --body true --repo $R
    ```
 

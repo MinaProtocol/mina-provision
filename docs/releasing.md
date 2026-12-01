@@ -143,10 +143,18 @@ It runs after `version-match`, so an image whose version disagrees with the
 The job does nothing until it is set up (repository admin, once):
 
 1. On Docker Hub, create the repository `minaprotocol/mina-provision`
-   (public), and a Docker Hub access token with **Read & Write** access to
-   that repository only. An organization access token is the better choice:
-   it does not depend on one person's account.
-2. In GitHub, create the environment and give it the token:
+   (public). Give the bot account `o1botdockerhub` write access to it, and
+   create a token of that account with **Read & Write** access.
+2. Store the token in Google Secret Manager, secret
+   `minaprotocolDockerhubPushToken` in project `o1labs-192920` (an o1Labs
+   platform admin does this). GitHub stores no copy: the job reads the secret
+   at the time of use, through Workload Identity Federation. The provider
+   `github-minaprotocol` and the service account `mina-provision-dockerhub`
+   are managed in o1-labs/gitops-infrastructure
+   (`platform/gcloud/service-accounts`). They trust only this repository, in
+   the environment `dockerhub-publish`, on a `v*` tag. To rotate the token,
+   add a new secret version; nothing changes here.
+3. In GitHub, create the environment and set the account name (not a secret):
 
    ```bash
    R=MinaProtocol/mina-provision
@@ -155,10 +163,13 @@ The job does nothing until it is set up (repository admin, once):
      -F 'deployment_branch_policy[custom_branch_policies]=true'
    gh api -X POST repos/$R/environments/dockerhub-publish/deployment-branch-policies \
      -f name='v*' -f type=tag
-   gh secret set DOCKERHUB_USERNAME --env dockerhub-publish --repo $R   # the token's user or organization
-   gh secret set DOCKERHUB_TOKEN    --env dockerhub-publish --repo $R
+   gh variable set DOCKERHUB_USERNAME --env dockerhub-publish --repo $R --body o1botdockerhub
    gh variable set PUBLISH_DOCKERHUB --body true --repo $R
    ```
+
+   Docker Hub's own OIDC connections would remove the token entirely, but they
+   need a Docker Team or Business plan, or the Docker-Sponsored Open Source
+   program (draft PR #46 has that version).
 
 To copy an image that was released before the job was set up, run the script
 by hand after `docker login` to both registries:
